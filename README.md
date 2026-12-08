@@ -1,53 +1,81 @@
-# Handwriting Biometric – Writer Identification
+# Handwriting Biometrics — Writer Identification & Verification
 
-Identifying **who wrote a page** from 200 handwritten pages (40 writers × 5 pages),
-using pretrained CNN features + classical ML classifiers.
+Who wrote this page? This project identifies the writer of a handwritten page from 200 pages
+(40 writers × 5 pages) using pre-trained CNN features, 17 classical ML classifiers and a page vote,
+and verifies whether two pages come from the same writer — even for writers never seen in training.
 
-**Best model:** AlexNet patch features + Logistic Regression →
-**62.8 % patch accuracy**, **95 % page accuracy (38 / 40 pages)** with soft voting per page.
+## Results at a glance
+
+| Task | Result |
+|---|---|
+| Writer identification (AlexNet patches + Logistic Regression) | **95.0 %** of unseen test pages (38 / 40) |
+| Cross-validated (Stratified Group 5-fold, all 200 pages) | **92.0 %** |
+| Single patch accuracy · ROC-AUC (patch) | 62.8 % · 0.971 |
+| Whole-page baseline (one 224 × 224 image per page) | best 70 % — overfits |
+| Meta model (FIXED, 32 held-out pages) | up to 94.8 % |
+| Verification on 10 unseen writers (1,225 page pairs) | AUC 0.960 · EER 11.9 % |
 
 ## Project structure
 
 ```
 handwriting_biometric/
-├── dataset/done/<writer>/page_N.jpg      # 200 raw pages (40 writers × 5)
-├── 1_normal/                             # whole page → 224×224 → AlexNet FC7
+├── dataset/done/<writer>/page_1..5.jpg   # 200 raw pages (40 writers A … AN)
+├── 2_patched/                            # Step 1 — one page = ~20 full-resolution 224×224 patches
+│   ├── code/                             #   patch cutting, CNN feature extraction, 17-classifier pipeline
+│   ├── features/alexnet_patch_index.csv  #   patch positions + ink ratio (features themselves are regenerated)
+│   └── results/                          #   results per CNN (.xlsx), figures, logs
+├── 3_meta_model/                         # Step 2 — base classifier + meta model (blending scheme)
 │   ├── code/
-│   └── results/ml_classifiers_results.xlsx
-├── 2_patched/                            # ~20 ink-rich 224×224 patches per page
-│   ├── code/
-│   └── results/                          # AlexNet, VGG16, ResNet50, MobileNetV2,
-│                                         # EfficientNet-B0 + AlexNet fine-tuning
-├── 3_meta_model/                         # stacked meta-model on top of base classifiers
-│   ├── code/
-│   └── <variant>/results/*.xlsx
-├── presentation/
-│   ├── make_voting_workbook.py
-│   └── Patch_to_Page_Voting.xlsx         # patch → page voting, cell by cell
-└── Project_Explained_From_Scratch.md     # full walkthrough + viva notes
+│   └── <variant>/results/*.xlsx          #   normal, patched, patched_{efficientnet,mobilenet,resnet50,vgg16}
+├── demo_app/                             # live web demo: identify a page, compare two pages
+│   ├── server.py · pipeline.py · verify_store.py · model_store.py
+│   ├── model/*.joblib                    #   trained writer model + verifier
+│   └── static/                           #   web front end
+├── organized_results/                    # all result workbooks collected per step
+├── presentation/                         # deck builders, figures, speeches, voting workbook
+│   ├── build_team_deck_v4.py             #   builds the research-journey team deck
+│   ├── Team_Speeches_v4.md               #   speaker notes for the three speakers
+│   └── Patch_to_Page_Voting.xlsx         #   patch → page voting, cell by cell
+├── archive/                              # older experiments and results, kept for reference
+├── Team_Presentation_Handwriting_Biometrics_v4.pptx   # latest team presentation (26 slides)
+├── PROJECT_STEPS.md                      # step-by-step summary of the method and results
+├── Project_Explained_From_Scratch.md     # full walkthrough + viva notes
+├── requirements.txt
+└── run_*.cmd                             # run the pipelines for each CNN
 ```
 
 ## Pipeline
 
-1. **Preprocess** – *Normal:* pad + resize page to 224×224. *Patched:* cut ~20 ink-rich 224×224 patches.
-2. **Features** – AlexNet / VGG16 (4096), ResNet50 (2048), MobileNetV2 / EfficientNet-B0 (1280).
-3. **Split** – 160 train / 40 test pages (one test page per writer).
-4. **Classify** – Scaler + PCA + 17 classifiers × {Default, Grid, Random, Bayesian} search,
-   overfitting-aware selection by inner CV; plus AlexNet last-layer fine-tuning (L1/L2, augmentation).
-5. **Page decision** – average patch probabilities per page (soft vote).
+1. **Patches** — lay a 224 × 224 grid over each page at full resolution, skip a 3 % border, ignore ruled
+   lines, keep the 20 most-inked squares → 3,974 patches.
+2. **Features** — frozen ImageNet CNNs: AlexNet / VGG16 (FC7, 4,096), ResNet50 (2,048),
+   MobileNetV2 / EfficientNet-B0 (1,280).
+3. **Split** — 80 : 20 **by page** (160 train / 40 test pages, one test page per writer), plus
+   Stratified Group 5-fold CV. Patches of one page never cross over.
+4. **Classify** — StandardScaler + PCA + 17 classifiers × {Default, Grid, Random, Bayesian (Optuna)} tuning,
+   with an overfitting-aware selection rule (train − validation gap ≤ 0.15).
+5. **Page decision** — average the patch probabilities of a page (soft vote) → most likely writer.
+6. **Meta model** — Logistic Regression on the base model's 40 writer probabilities per page.
+7. **Verification** — page fingerprint (scaler → PCA 256 → LDA) + cosine similarity ≥ 0.477 → same writer.
 
 ## Not in the repo (see `.gitignore`)
 
-These are regenerated by running the scripts in each `code/` folder:
+Regenerated by running the scripts in each `code/` folder:
 
-- `features/` (`*.npy`), `processed_images/`, `processed_patches/`
-- `models/` and weight files (`*.pt`, `*.pth`, …)
-- `venv/`, caches, Office lock files, PowerPoint decks (`*.pptx`)
+- `2_patched/features/` CNN features (`*.csv`, `*.npy` — 20–180 MB each) and `processed_patches/`
+- `processed_patches.zip`, old preprocessed images in `archive/`
+- `venv/`, caches, logs, editor folders, Office lock files and older `.pptx` decks
 
 ## Setup
 
 ```bash
 python -m venv venv
 venv\Scripts\activate          # Windows
-pip install torch torchvision scikit-learn scikit-optimize pandas numpy openpyxl pillow
+pip install -r requirements.txt
+```
+
+Run the live demo:
+
+```bash
+python demo_app/server.py      # then open http://localhost:8765
 ```
