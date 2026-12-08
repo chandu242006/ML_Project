@@ -1,0 +1,11 @@
+torch
+torchvision
+pandas
+numpy
+pillow
+scikit-learn
+matplotlib
+openpyxl
+scipy
+xgboost
+catboost

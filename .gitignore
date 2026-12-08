@@ -1,0 +1,74 @@
+# =========================================================
+#  .gitignore for handwriting_biometric
+#  Keeps: code, raw dataset pages, results (.xlsx), docs, demo app + its model,
+#         presentation scripts/figures/workbook and the latest team deck (v4)
+#  Drops: environments, caches, regenerable features/images/patches, big archives,
+#         older decks, editor/tool folders, temp files
+# =========================================================
+
+# ---------- Python environment ----------
+venv/
+.venv/
+env/
+ENV/
+
+# ---------- Python cache / build ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ---------- Regenerable outputs (rebuilt by the code in */code/) ----------
+# Extracted CNN features (CSV / NPY, 20-180 MB each; GitHub rejects files > 100 MB)
+**/features/*
+# ...but keep the small patch index (page, writer, patch position, ink ratio)
+!**/features/*_patch_index.csv
+*.npy
+# Pre-processed images and patches (rebuilt from dataset/)
+**/processed_images/
+**/processed_patches/
+archive/processed_images_old_fullsize/
+archive/original_center_crop/
+# Zipped copies of the patches
+*.zip
+
+# ---------- Model weights ----------
+**/models/
+*.pt
+*.pth
+*.h5
+*.keras
+*.pkl
+*.joblib
+*.ckpt
+# ...except the small trained models the live demo needs (≈ 6.6 MB)
+!demo_app/model/*.joblib
+
+# ---------- Presentations: only the latest team deck is tracked ----------
+*.pptx
+*.ppt
+!Team_Presentation_Handwriting_Biometrics_v4.pptx
+
+# ---------- Office lock / temp files ----------
+~$*
+*.tmp
+*.bak
+
+# ---------- OS / OneDrive junk ----------
+Thumbs.db
+desktop.ini
+.DS_Store
+*.lnk
+
+# ---------- Editors / local tool settings ----------
+.vscode/
+.idea/
+.bsp/
+.metals/
+.scala-build/
+
+# ---------- Logs ----------
+*.log

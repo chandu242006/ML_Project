@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handwriting Biometrics Lab</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<canvas id="nnbg" aria-hidden="true"></canvas>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 40 40" class="nib" aria-hidden="true"><path d="M20 3 L31 19 L23 37 L17 37 L9 19 Z" fill="currentColor"/><circle cx="20" cy="21" r="3.2" fill="#0B2B29"/><path d="M20 24 L20 36" stroke="#0B2B29" stroke-width="1.6"/></svg>
+    <div><b>Handwriting Biometrics Lab</b><span>AlexNet patch features · 40 writers</span></div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" class="tab on" data-tab="identify" aria-selected="true">✒️ Identify the writer</button>
+    <button type="button" role="tab" class="tab" data-tab="compare" aria-selected="false">⚖️ Compare two pages</button>
+    <span class="tab-ink" aria-hidden="true"></span>
+  </nav>
+  <div class="status" id="status"><span class="dot"></span><span id="statusText">connecting…</span></div>
+</header>
+
+<section class="intro">
+  <canvas id="webArt" aria-hidden="true"></canvas>
+  <div class="hud" aria-hidden="true">
+    <span class="hud-tag" style="left:67%;top:12%">PATCH · 224×224</span>
+    <span class="hud-tag" style="left:87%;top:18%">FC7 · 4,096</span>
+    <span class="hud-tag alt" style="left:92%;top:58%">PCA · 64</span>
+    <span class="hud-tag" style="left:68%;top:80%">WRITERS · 40</span>
+    <span class="hud-tag alt" style="left:86%;top:78%">LDA · 256</span>
+    <span class="hud-x" style="left:73%;top:44%">×</span><span class="hud-x" style="left:97%;top:33%">×</span><span class="hud-x" style="left:80%;top:4%">×</span>
+  </div>
+  <div class="intro-inner">
+    <h1><span id="introTitle">Who wrote this page?</span>
+      <svg class="stroke" viewBox="0 0 600 30" preserveAspectRatio="none" aria-hidden="true"><path d="M5 20 C 120 4, 220 30, 330 14 S 520 6, 595 18"/></svg></h1>
+    <p id="introText">Give the lab a handwritten page. It cuts the page into 224×224 squares of handwriting, lets AlexNet and a
+      trained classifier read every square, and the squares vote for one of the 40 known writers.</p>
+    <div class="facts" id="facts"></div>
+  </div>
+</section>
+
+<main>
+  <!-- ═════════════ IDENTIFY ═════════════ -->
+  <div id="tab-identify" class="pane">
+    <section class="panel" id="idUpload">
+      <div class="panel-head"><h2>Bring your pages</h2><span class="hint">JPG · JPEG · PNG · up to 10 pages</span></div>
+      <div class="drop" id="idDrop" tabindex="0" role="button" aria-label="Add pages">
+        <div class="drop-art" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="drop-title">Drop page photos here</div>
+        <div class="drop-sub">or <button type="button" class="link" id="idBrowse">choose files</button> ·
+          <button type="button" class="link" id="idPick">pick unseen test pages</button></div>
+        <input type="file" id="idInput" multiple accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden>
+      </div>
+      <div class="chips-row" id="idFiles"></div>
+      <div class="row-between">
+        <label class="switch"><input type="checkbox" id="sameWriter"><span class="track"><span class="knob"></span></span>
+          <span><b>All my pages are by one writer</b> — combine them into one verdict</span></label>
+        <div class="row">
+          <button type="button" class="btn ghost" id="idClear" disabled>Clear</button>
+          <button type="button" class="btn main" id="idStart" disabled>Read the pages →</button>
+        </div>
+      </div>
+      <p class="msg" id="idMsg"></p>
+    </section>
+
+    <section class="panel hidden" id="studio">
+      <div class="panel-head">
+        <h2>Reading room</h2>
+        <div class="row">
+          <button type="button" class="btn icon" id="stPrev" title="Previous step (←)">◀</button>
+          <button type="button" class="btn toggle" id="stAuto" aria-pressed="true">⏸ Auto-tell</button>
+          <button type="button" class="btn icon" id="stNext" title="Next step (→)">▶</button>
+          <label class="pace">pace <input type="range" id="pace" min="0.5" max="2.5" step="0.1" value="1"></label>
+        </div>
+      </div>
+      <div class="filmstrip" id="filmstrip"></div>
+      <div class="room">
+        <div class="desk-wrap"><div class="desk" id="desk"></div><div class="desk-cap" id="deskCap"></div></div>
+        <ol class="story" id="story"></ol>
+      </div>
+    </section>
+
+    <section class="panel hidden" id="batch"></section>
+
+    <aside class="fineprint">
+      <b>Honest limits.</b> The classifier knows only the 40 dataset writers (A … AN): any page is assigned to one of them,
+      so watch the confidence and the vote count. The model was trained once on 160 pages and is only <i>applied</i> here.
+      On the 40 unseen test pages: <span id="idAcc">—</span>
+    </aside>
+  </div>
+
+  <!-- ═════════════ COMPARE ═════════════ -->
+  <div id="tab-compare" class="pane hidden">
+    <section class="panel">
+      <div class="panel-head"><h2>Two pages, one question</h2><span class="hint">same writer or different writers?</span></div>
+      <div class="duel">
+        <div class="slot" id="slotA" data-slot="a" tabindex="0">
+          <div class="slot-tag">Page A</div><div class="slot-body"></div>
+          <div class="slot-actions"><button type="button" class="link" data-act="browse">choose file</button> ·
+            <button type="button" class="link" data-act="pick">pick an unseen-writer page</button></div>
+          <input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden>
+        </div>
+        <div class="vs"><button type="button" class="btn icon" id="swap" title="Swap A and B">⇄</button><span>vs</span></div>
+        <div class="slot" id="slotB" data-slot="b" tabindex="0">
+          <div class="slot-tag">Page B</div><div class="slot-body"></div>
+          <div class="slot-actions"><button type="button" class="link" data-act="browse">choose file</button> ·
+            <button type="button" class="link" data-act="pick">pick an unseen-writer page</button></div>
+          <input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden>
+        </div>
+      </div>
+      <div class="row-between">
+        <p class="msg" id="cmpMsg"></p>
+        <button type="button" class="btn main" id="cmpStart" disabled>Compare the handwriting →</button>
+      </div>
+      <div class="lanes hidden" id="lanes"></div>
+    </section>
+
+    <section class="panel hidden" id="cmpResult"></section>
+
+    <aside class="fineprint">
+      <b>How it decides.</b> Each page becomes a <i>handwriting fingerprint</i>: the average of its patches' fingerprints
+      (AlexNet FC7 → StandardScaler → PCA → LDA, trained on 30 writers). The two fingerprints are compared by cosine
+      similarity; at or above the threshold means <b>same writer</b>. Tested on <b>10 writers never used in training</b>:
+      <span id="cmpAcc">—</span>
+    </aside>
+  </div>
+</main>
+
+<div class="modal hidden" id="modal" role="dialog" aria-modal="true">
+  <div class="sheet"><button type="button" class="close" id="modalClose" aria-label="Close">✕</button><div id="modalBody"></div></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="nn.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
