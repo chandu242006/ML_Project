@@ -30,8 +30,6 @@ dist/
 # Pre-processed images and patches (rebuilt from dataset/)
 **/processed_images/
 **/processed_patches/
-archive/processed_images_old_fullsize/
-archive/original_center_crop/
 # Zipped copies of the patches
 *.zip
 
@@ -51,6 +49,10 @@ archive/original_center_crop/
 *.pptx
 *.ppt
 !Team_Presentation_Handwriting_Biometrics_v4.pptx
+
+# ---------- Kept locally only ----------
+archive/
+Project_Explained_From_Scratch.md
 
 # ---------- Office lock / temp files ----------
 ~$*

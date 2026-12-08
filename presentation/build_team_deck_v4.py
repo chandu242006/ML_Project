@@ -9,36 +9,385 @@ filled with this project's own work and numbers.
 Style, transitions and motion are the v3 ones (dark infographic look, Morph, 3D bevels, tilted ring hubs,
 honeycomb / conveyor / prism / fly-through / vortex transitions, staggered entrance animations).
 
-Builds  handwriting_biometric/Team_Presentation_Handwriting_Biometrics_v4.pptx   (v2 / v3 are left untouched)
+Builds  handwriting_biometric/Team_Presentation_Handwriting_Biometrics_v4.pptx  (self-contained script)
 Run:    python presentation\\build_team_deck_v4.py
 """
-import sys
 import json
-import math
-from pathlib import Path
-from PIL import Image, ImageDraw
 import openpyxl
+from itertools import count
+import math
+import re
+from pathlib import Path
+from lxml import etree
+from PIL import Image, ImageDraw, ImageFilter
+from pptx import Presentation
+from pptx.util import Inches, Pt
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE, MSO_CONNECTOR
+from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.enum.dml import MSO_LINE
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION
+from pptx.oxml.ns import qn
+from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.enum.dml import MSO_FILL
+from pptx.enum.chart import XL_LEGEND_POSITION, XL_MARKER_STYLE
 
+# ───────────────────────── palette, page setup, drawing helpers ─────────────────────────
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import build_team_deck_v2 as V                      # noqa: E402  helpers, palette, background
-import build_team_deck_v3 as T                      # noqa: E402  morph, 3D, animations
-from build_team_deck_v2 import (BLUE, SKY, AMBER, ORANGE, PINK, PURPLE, GRAY, TEXT, MUTED, PANEL, PANEL2,  # noqa: E402
-                                EDGE, LINE, WHITE, FONT, SEMI, MONO, C, I, shp, rrect, text, line, path, dot,
-                                num_circle, pill, hub, header, bg, notes)
-from pptx.util import Pt                            # noqa: E402
-from pptx.enum.shapes import MSO_SHAPE              # noqa: E402
-from pptx.enum.text import PP_ALIGN, MSO_ANCHOR     # noqa: E402
-from pptx.chart.data import CategoryChartData       # noqa: E402
-from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION, XL_MARKER_STYLE  # noqa: E402
-
-PROJ = V.PROJ
+PROJ = HERE.parent
 FIG = HERE / "figures"
+
+def C(h): return RGBColor.from_string(h)
+# gradient pairs (light, dark) — the reference palette, tuned for a dark background
+BLUE, SKY, AMBER = ("6A86FF", "3552D8"), ("3FCBFA", "0B92D6"), ("FFC94F", "E8940A")
+ORANGE, PINK, PURPLE = ("FF9466", "E8521F"), ("FF5BA3", "CF1366"), ("C597EC", "8A48C2")
+GRAY = ("4A5470", "1E2438")
+TEXT, MUTED, PANEL, PANEL2, EDGE, LINE, WHITE = "EEF2FA", "9AA6BF", "121A2D", "18213A", "2C3756", "7D8BAA", "FFFFFF"
+FONT, SEMI, MONO = "Segoe UI", "Segoe UI Semibold", "Consolas"
+
+prs = Presentation()
+prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+BLANK = prs.slide_layouts[6]
+I = Inches
+
+# ───────────────────────── helpers ─────────────────────────
+def make_bg(path):
+    W, H = 1920, 1080
+    img = Image.new("RGB", (W, H), (9, 13, 26))
+    px = img.load()
+    for y in range(0, H, 2):
+        for x in range(0, W, 2):
+            t = (x / W) * 0.5 + (y / H) * 0.5
+            c = (int(9 + 6 * t), int(13 + 8 * t), int(26 + 16 * t))
+            px[x, y] = c
+            if x + 1 < W: px[x + 1, y] = c
+            if y + 1 < H: px[x, y + 1] = c; px[x + 1 if x + 1 < W else x, y + 1] = c
+    glow = Image.new("RGB", (W, H), (0, 0, 0)); g = ImageDraw.Draw(glow)
+    g.ellipse([1500, -400, 2400, 500], fill=(30, 60, 140))
+    g.ellipse([-500, 700, 500, 1500], fill=(90, 40, 130))
+    glow = glow.filter(ImageFilter.GaussianBlur(200))
+    img = Image.blend(img, Image.composite(glow, img, Image.new("L", (W, H), 255)), 0.35)
+    img.save(path, quality=92)
+
+def fill_of(s, fill, alpha=None, angle=0):
+    if fill is None:
+        s.fill.background()
+    elif isinstance(fill, tuple):
+        s.fill.gradient(); s.fill.gradient_angle = angle
+        st = s.fill.gradient_stops
+        st[0].color.rgb = C(fill[0]); st[0].position = 0.0
+        st[1].color.rgb = C(fill[1]); st[1].position = 1.0
+    else:
+        s.fill.solid(); s.fill.fore_color.rgb = C(fill)
+        if alpha is not None:
+            clr = s.fill._xPr.find(qn("a:solidFill")).find(qn("a:srgbClr"))
+            etree.SubElement(clr, qn("a:alpha"), val=str(int(alpha * 100000)))
+
+def shp(slide, kind, x, y, w, h, fill=None, line=None, lw=1.0, alpha=None, angle=0, adj=None, dash=False, rot=0):
+    s = slide.shapes.add_shape(kind, I(x), I(y), I(w), I(h))
+    fill_of(s, fill, alpha, angle)
+    if line is None: s.line.fill.background()
+    else:
+        s.line.color.rgb = C(line); s.line.width = Pt(lw)
+        if dash: s.line.dash_style = MSO_LINE.DASH
+    if adj:
+        for i, v in enumerate(adj):
+            if v is not None: s.adjustments[i] = v
+    if rot: s.rotation = rot
+    s.shadow.inherit = False
+    return s
+
+def rrect(slide, x, y, w, h, fill=None, line=None, r=0.1, **k):
+    return shp(slide, MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h, fill, line, adj=[r], **k)
+
+def text(slide, x, y, w, h, runs, size=14, color=TEXT, bold=False, font=FONT, align=PP_ALIGN.LEFT,
+         anchor=MSO_ANCHOR.TOP, spacing=None, after=0):
+    tb = slide.shapes.add_textbox(I(x), I(y), I(w), I(h))
+    tf = tb.text_frame; tf.word_wrap = True
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    tf.vertical_anchor = anchor
+    paras = runs if isinstance(runs, list) else [runs]
+    for i, para in enumerate(paras):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.alignment = align
+        if spacing: p.line_spacing = spacing
+        p.space_after = Pt(after)
+        for (t, o) in ([(para, {})] if isinstance(para, str) else para):
+            r = p.add_run(); r.text = t
+            f = r.font; f.size = Pt(o.get("size", size)); f.bold = o.get("bold", bold)
+            f.name = o.get("font", font); f.color.rgb = C(o.get("color", color))
+    return tb
+
+def line(slide, x1, y1, x2, y2, color=LINE, lw=1.25, dash=False, arrow=False):
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, I(x1), I(y1), I(x2), I(y2))
+    c.line.color.rgb = C(color); c.line.width = Pt(lw)
+    if dash: c.line.dash_style = MSO_LINE.DASH
+    if arrow:
+        ln = c.line._get_or_add_ln()
+        etree.SubElement(ln, qn("a:tailEnd"), type="triangle", w="med", len="med")
+    return c
+
+def path(slide, pts, arrow=False, **k):
+    for i in range(len(pts) - 1):
+        line(slide, *pts[i], *pts[i + 1], arrow=arrow and i == len(pts) - 2, **k)
+
+def dot(slide, x, y, d=0.13, color=TEXT):
+    shp(slide, MSO_SHAPE.OVAL, x - d / 2, y - d / 2, d, d, color)
+
+def num_circle(slide, cx, cy, d, label, col, size=16):
+    shp(slide, MSO_SHAPE.OVAL, cx - d / 2, cy - d / 2, d, d, col[1], WHITE, lw=1.75)
+    text(slide, cx - d / 2, cy - d / 2, d, d, label, size=size, bold=True, color=WHITE, font=SEMI,
+         align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
+
+def pill(slide, x, y, w, h, col, num, title, lines=(), tsize=17, bsize=13, bullet=True):
+    rrect(slide, x, y, w, h, col, r=0.5)
+    d = min(h - 0.24, 0.95)
+    num_circle(slide, x + 0.12 + d / 2, y + h / 2, d, num, col, size=16 if d > 0.6 else 13)
+    paras = [[(title, {"bold": True, "size": tsize, "font": SEMI})]] if isinstance(title, str) else [title]
+    paras += [([("•  ", {})] if bullet else []) + [(l, {})] for l in lines]
+    text(slide, x + d + 0.42, y + 0.08, w - d - 0.7, h - 0.16, paras, size=bsize, color=WHITE,
+         anchor=MSO_ANCHOR.MIDDLE, after=2)
+
+def hub(slide, cx, cy, R, label, segs, lsize=18, outline=(-85, 85)):
+    """Grey donut + coloured arc segments + thin outline arc with end dots (reference 'Elements' hub)."""
+    Ro = R + 0.55
+    a = shp(slide, MSO_SHAPE.ARC, cx - Ro, cy - Ro, 2 * Ro, 2 * Ro, None, LINE, lw=1.25)
+    a.adjustments[0] = (outline[0] % 360) * 0.6; a.adjustments[1] = (outline[1] % 360) * 0.6
+    for ang in outline:
+        dot(slide, cx + Ro * math.cos(math.radians(ang)), cy + Ro * math.sin(math.radians(ang)), 0.14)
+    Ra = R + 0.27
+    for (s0, s1, col) in segs:
+        b = shp(slide, MSO_SHAPE.BLOCK_ARC, cx - Ra, cy - Ra, 2 * Ra, 2 * Ra, col, angle=45)
+        b.adjustments[0] = (s0 % 360) * 0.6; b.adjustments[1] = (s1 % 360) * 0.6; b.adjustments[2] = 0.05
+    shp(slide, MSO_SHAPE.DONUT, cx - R, cy - R, 2 * R, 2 * R, GRAY, angle=45, adj=[0.13])
+    ri = R * 0.74
+    shp(slide, MSO_SHAPE.OVAL, cx - ri, cy - ri, 2 * ri, 2 * ri, PANEL, EDGE, lw=1.0)
+    text(slide, cx - ri, cy - ri, 2 * ri, 2 * ri, label, size=lsize, bold=True, font=SEMI,
+         align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, spacing=1.0)
+    return Ro
+
+def header(slide, num, section, title, sub):
+    text(slide, 0.6, 0.36, 9.5, 0.7, title, size=32, color=TEXT, font=FONT)
+    text(slide, 0.62, 1.0, 9.5, 0.35, sub, size=14, color=MUTED)
+    text(slide, 8.7, 0.48, 4.05, 0.3, f"{num:02d}  ·  {section.upper()}", size=12, color=SKY[0], font=MONO,
+         bold=True, align=PP_ALIGN.RIGHT)
+    text(slide, 12.05, 7.02, 0.7, 0.3, f"{num + 1}", size=11, color=MUTED, font=MONO, align=PP_ALIGN.RIGHT)
+
+def bg(slide):
+    slide.shapes.add_picture(str(FIG / "team_bg_dark_v2.jpg"), 0, 0, prs.slide_width, prs.slide_height)
+
+def notes(slide, s):
+    slide.notes_slide.notes_text_frame.text = s.strip()
+
+P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+def transition(slide, kind, attrs="", p14=False, dur=1000):
+    """Slide transition. p14 kinds (honeycomb, conveyor, doors, vortex …) get a fade fallback for old viewers."""
+    if p14:
+        xml = (f'<mc:AlternateContent xmlns:mc="{MC_NS}"><mc:Choice xmlns:p14="{P14_NS}" Requires="p14">'
+               f'<p:transition xmlns:p="{P_NS}" spd="slow" p14:dur="{dur}"><p14:{kind} {attrs}/></p:transition>'
+               f'</mc:Choice><mc:Fallback><p:transition xmlns:p="{P_NS}" spd="slow"><p:fade/></p:transition>'
+               f'</mc:Fallback></mc:AlternateContent>')
+    else:
+        xml = f'<p:transition xmlns:p="{P_NS}" spd="slow"><p:{kind} {attrs}/></p:transition>'
+    slide._element.append(etree.fromstring(xml))
+
+# ───────────────────────── morph, 3D, entrance animations ─────────────────────────
+EMU = 914400
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+P_NS, P14_NS, MC_NS = P_NS, P14_NS, MC_NS
+P159_NS = "http://schemas.microsoft.com/office/powerpoint/2015/09/main"
+
+# ───────────── shape helpers ─────────────
+def ast(s):
+    try:
+        return s.auto_shape_type if s.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE else None
+    except Exception:
+        return None
+
+def ftype(s):
+    try:
+        return s.fill.type
+    except Exception:
+        return None
+
+def has_line(s):
+    ln = s._element.spPr.find(qn("a:ln")) if hasattr(s._element, "spPr") else None
+    return ln is not None and ln.find(qn("a:noFill")) is None
+
+def win(s): return s.width / EMU
+
+def sel(slide, kind, fill=None, lo=0, hi=99, line=None):
+    out = []
+    for s in list(slide.shapes):
+        if ast(s) != kind: continue
+        if fill is not None and ftype(s) != fill: continue
+        if not (lo < win(s) < hi): continue
+        if line is not None and has_line(s) != line: continue
+        out.append(s)
+    return out
+
+def name(shapes, names):
+    for s, n in zip(shapes, names):
+        if n: s.name = n
+
+def name_header(slide):
+    sh = list(slide.shapes)
+    name(sh[1:5], ["!!title", "!!sub", "!!tag", "!!pnum"])
+
+def name_hub(slide):
+    sh = list(slide.shapes)
+    i = next(k for k, s in enumerate(sh) if ast(s) == MSO_SHAPE.ARC)
+    sh[i].name = "!!hub_arc"; sh[i + 1].name = "!!hub_dot0"; sh[i + 2].name = "!!hub_dot1"
+    k, seg = i + 3, 0
+    while ast(sh[k]) == MSO_SHAPE.BLOCK_ARC:
+        sh[k].name = f"!!hub_seg{seg}"; k += 1; seg += 1
+    sh[k].name = "!!hub_donut"; sh[k + 1].name = "!!hub_inner"; sh[k + 2].name = "!!hub_label"
+    return [sh[j] for j in range(i, k + 3)]
+
+def to_round_rect(s, adj=4000):
+    geom = s._element.spPr.find(qn("a:prstGeom"))
+    geom.set("prst", "roundRect")
+    av = geom.find(qn("a:avLst"))
+    for c in list(av): av.remove(c)
+    etree.SubElement(av, qn("a:gd"), name="adj", fmla=f"val {adj}")
+
+# ───────────── 3D ─────────────
+def add3d(s, camera="orthographicFront", bevel=True, shadow=True):
+    spPr = s._element.spPr
+    for tag in ("a:scene3d", "a:sp3d"):
+        e = spPr.find(qn(tag))
+        if e is not None: spPr.remove(e)
+    eff = spPr.find(qn("a:effectLst"))
+    if eff is None:
+        eff = etree.SubElement(spPr, qn("a:effectLst"))
+    if shadow:
+        for c in list(eff): eff.remove(c)
+        eff.append(etree.fromstring(
+            f'<a:outerShdw xmlns:a="{A_NS}" blurRad="190500" dist="76200" dir="5400000" algn="t" rotWithShape="0">'
+            f'<a:srgbClr val="000000"><a:alpha val="55000"/></a:srgbClr></a:outerShdw>'))
+    cam = (f'<a:camera prst="perspectiveFront" fov="2700000"><a:rot lat="19800000" lon="2400000" rev="0"/></a:camera>'
+           if camera == "tilted" else f'<a:camera prst="{camera}"/>')
+    scene = etree.fromstring(f'<a:scene3d xmlns:a="{A_NS}">{cam}<a:lightRig rig="threePt" dir="t"/></a:scene3d>')
+    eff.addnext(scene)
+    if bevel:
+        bw = int(min(50800, s.width * 0.06, s.height * 0.12))
+        scene.addnext(etree.fromstring(f'<a:sp3d xmlns:a="{A_NS}" prstMaterial="plastic">'
+                                       f'<a:bevelT w="{bw}" h="{bw // 2}" prst="circle"/></a:sp3d>'))
+
+SOLID3D = {MSO_SHAPE.OVAL, MSO_SHAPE.ROUNDED_RECTANGLE, MSO_SHAPE.RECTANGLE, MSO_SHAPE.HEXAGON,
+           MSO_SHAPE.ISOSCELES_TRIANGLE, MSO_SHAPE.BLOCK_ARC, MSO_SHAPE.DONUT}
+
+def apply3d(slide, tilt_hub=False):
+    for s in list(slide.shapes):
+        k = ast(s)
+        if k is None: continue
+        if tilt_hub and s.name.startswith("!!hub"):
+            add3d(s, camera="tilted", bevel=k in SOLID3D, shadow=k in SOLID3D)
+        elif k in SOLID3D and ftype(s) == MSO_FILL.GRADIENT:
+            add3d(s)
+        elif k == MSO_SHAPE.OVAL and ftype(s) == MSO_FILL.SOLID and has_line(s) and 0.3 < win(s) < 1.0:
+            add3d(s)                                     # numbered circles
+
+# ───────────── transitions ─────────────
+def clear_transition(slide):
+    for c in list(slide._element):
+        if c.tag in (qn("p:transition"), f"{{{MC_NS}}}AlternateContent", qn("p:timing")):
+            slide._element.remove(c)
+
+def morph(slide, dur=1600):
+    slide._element.append(etree.fromstring(
+        f'<mc:AlternateContent xmlns:mc="{MC_NS}"><mc:Choice xmlns:p159="{P159_NS}" Requires="p159">'
+        f'<p:transition xmlns:p="{P_NS}" xmlns:p14="{P14_NS}" spd="slow" p14:dur="{dur}"><p159:morph option="byObject"/></p:transition>'
+        f'</mc:Choice><mc:Fallback><p:transition xmlns:p="{P_NS}" spd="slow"><p:fade/></p:transition></mc:Fallback>'
+        f'</mc:AlternateContent>'))
+
+# ───────────── entrance animations ─────────────
+def effect_xml(ids, kind, spid, delay, first):
+    tg = f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+    outer = next(ids)
+    def setv():
+        return (f'<p:set><p:cBhvr><p:cTn id="{next(ids)}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+                f'</p:cTn>{tg}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
+                f'<p:to><p:strVal val="visible"/></p:to></p:set>')
+    def filt(f, d):
+        return f'<p:animEffect transition="in" filter="{f}"><p:cBhvr><p:cTn id="{next(ids)}" dur="{d}"/>{tg}</p:cBhvr></p:animEffect>'
+    def an(attr, a, b, d):
+        return (f'<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="{next(ids)}" dur="{d}" decel="100000" fill="hold"/>'
+                f'{tg}<p:attrNameLst><p:attrName>{attr}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst>'
+                f'<p:tav tm="0"><p:val><p:strVal val="{a}"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="{b}"/></p:val></p:tav>'
+                f'</p:tavLst></p:anim>')
+    if kind == "fade":
+        pid, sub, body = 10, 0, setv() + filt("fade", 600)
+    elif kind == "float":
+        pid, sub, body = 42, 0, setv() + filt("fade", 800) + an("ppt_x", "#ppt_x", "#ppt_x", 800) + an("ppt_y", "#ppt_y+.1", "#ppt_y", 800)
+    elif kind == "flyR":
+        pid, sub, body = 2, 2, setv() + an("ppt_x", "1+#ppt_w/2", "#ppt_x", 750) + an("ppt_y", "#ppt_y", "#ppt_y", 750)
+    elif kind == "flyL":
+        pid, sub, body = 2, 8, setv() + an("ppt_x", "0-#ppt_w/2", "#ppt_x", 750) + an("ppt_y", "#ppt_y", "#ppt_y", 750)
+    elif kind == "rise":
+        pid, sub, body = 2, 4, setv() + an("ppt_x", "#ppt_x", "#ppt_x", 750) + an("ppt_y", "1+#ppt_h/2", "#ppt_y", 750)
+    elif kind == "zoom":
+        pid, sub, body = 53, 16, setv() + an("ppt_w", "0", "#ppt_w", 550) + an("ppt_h", "0", "#ppt_h", 550) + filt("fade", 550)
+    elif kind == "spin":
+        pid, sub, body = 31, 0, (setv() + an("ppt_w", "0", "#ppt_w", 900) + an("ppt_h", "0", "#ppt_h", 900)
+                                 + an("style.rotation", "90", "0", 900) + filt("fade", 900))
+    elif kind == "wipe":
+        pid, sub, body = 22, 8, setv() + filt("wipe(left)", 600)
+    else:
+        raise ValueError(kind)
+    node = "afterEffect" if first else "withEffect"
+    return (f'<p:par><p:cTn id="{outer}" presetID="{pid}" presetClass="entr" presetSubtype="{sub}" fill="hold" grpId="0" '
+            f'nodeType="{node}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>{body}</p:childTnLst></p:cTn></p:par>')
+
+ROUND = {MSO_SHAPE.OVAL, MSO_SHAPE.DONUT, MSO_SHAPE.BLOCK_ARC, MSO_SHAPE.HEXAGON, MSO_SHAPE.ARC}
+
+def animate(slide, default, axis="y", bin_in=0.6, step=220, round_kind="zoom", skip_named=False, header_fade=True):
+    items = []
+    for s in list(slide.shapes)[1:]:                       # [0] is the background picture
+        if s.name.startswith("!!"):
+            if skip_named: continue
+            if s.name in ("!!title", "!!sub", "!!tag", "!!pnum"):
+                if header_fade: items.append((s, "fade", 0))
+                continue
+        st, k = s.shape_type, ast(s)
+        if st == MSO_SHAPE_TYPE.LINE or s._element.tag == qn("p:cxnSp"):
+            kind = "wipe"
+        elif st in (MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.CHART) or getattr(s, "has_chart", False):
+            kind = "zoom"
+        elif k in ROUND and s.rotation == 0:
+            kind = "fade" if win(s) < 0.2 else round_kind
+        else:
+            kind = default
+        c = (s.left + s.width / 2) / EMU if axis == "x" else (s.top + s.height / 2) / EMU
+        items.append((s, kind, round(c / bin_in)))
+    if not items: return
+    keys = sorted({k for (_, kind, k) in items})
+    rank = {k: i for i, k in enumerate(keys)}
+    ids = count(5)
+    effects, bld = [], []
+    for j, (s, kind, key) in enumerate(items):
+        delay = 250 + rank[key] * step
+        effects.append(effect_xml(ids, kind, s.shape_id, delay, first=(j == 0)))
+        if s._element.tag == qn("p:sp"):
+            bld.append(f'<p:bldP spid="{s.shape_id}" grpId="0" animBg="1"/>')
+    xml = (f'<p:timing xmlns:p="{P_NS}"><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>'
+           f'<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>'
+           f'<p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>'
+           f'</p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
+           f'{"".join(effects)}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn>'
+           f'<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+           f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>'
+           f'</p:childTnLst></p:cTn></p:par></p:tnLst>{"<p:bldLst>" + "".join(bld) + "</p:bldLst>" if bld else ""}</p:timing>')
+    slide._element.append(etree.fromstring(xml))
+
 OUT = PROJ / "Team_Presentation_Handwriting_Biometrics_v4.pptx"
 DATA = json.loads((HERE / "deck_data.json").read_text(encoding="utf-8"))
 PAGES = PROJ / "dataset" / "done"
 PATCH = PROJ / "2_patched" / "processed_patches" / "AB"
-prs, BLANK = V.prs, V.BLANK
 CENTER, RIGHT = PP_ALIGN.CENTER, PP_ALIGN.RIGHT
 MID = MSO_ANCHOR.MIDDLE
 
@@ -228,7 +577,7 @@ SPEECH = {
 
 # ───────────────────────── slides ─────────────────────────
 def build():
-    V.make_bg(FIG / "team_bg_dark_v2.jpg")
+    make_bg(FIG / "team_bg_dark_v2.jpg")
     make_assets()
     ring6 = [(-150, -93, BLUE), (-90, -33, SKY), (-30, 27, AMBER), (30, 87, ORANGE), (90, 147, PINK), (150, 207, PURPLE)]
     S = []
@@ -802,11 +1151,11 @@ def build():
 def finish(S):
     for i, s in enumerate(S):
         if i not in (0, 5, 7, 16, 25):
-            T.name_header(s)
+            name_header(s)
     for i in (0, 5, 7, 16, 25):
-        T.name_hub(S[i])
+        name_hub(S[i])
     for i, s in enumerate(S):
-        T.apply3d(s, tilt_hub=i in (0, 5, 7, 16, 25))
+        apply3d(s, tilt_hub=i in (0, 5, 7, 16, 25))
     M = "morph"
     #       transition                                    default, axis, bin, step, round-shape effect
     plan = {0: (("flythrough", 'dir="in" hasBounce="1"'), ("float", "y", .5, 230, "spin")),
@@ -837,11 +1186,11 @@ def finish(S):
             25: (("vortex", 'dir="r"'), ("float", "y", .6, 260, "spin"))}
     for i, (tr, (eff, axis, b, step, rnd)) in plan.items():
         s = S[i]
-        T.clear_transition(s)
+        clear_transition(s)
         is_morph = tr == M
-        if is_morph: T.morph(s)
-        else: V.transition(s, tr[0], tr[1], p14=True, dur=1800)
-        T.animate(s, eff, axis, b, step, rnd, skip_named=is_morph, header_fade=not is_morph)
+        if is_morph: morph(s)
+        else: transition(s, tr[0], tr[1], p14=True, dur=1800)
+        animate(s, eff, axis, b, step, rnd, skip_named=is_morph, header_fade=not is_morph)
 
 
 def write_speeches():
